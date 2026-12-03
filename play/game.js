@@ -951,7 +951,7 @@ function fillLabels(){
 
 /* ---------- views ---------- */
 const NAV=[['desk','Desk'],['inbox','Inbox'],['squad','Floor'],['tactics','Asset Allocation'],['markets','Markets'],['investors','Investors'],['league','League'],['hire','Recruitment']];
-function attCls(v){return v<=6?'lo':v<=10?'mid':v<=14?'good':'top'}
+function attCls(v){return v<=6?'at-lo':v<=10?'at-mid':v<=14?'at-good':'at-top'}  // 'at-' prefix: a bare .top clashes with the sticky header bar
 function confColor(c){return c>=60?'var(--up)':c>=35?'var(--warn)':'var(--down)'}
 function moraleColor(m){return m>=60?'var(--up)':m>=35?'var(--warn)':'var(--down)'}
 function initials(n){return n.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase()}
@@ -1038,7 +1038,7 @@ squad(){
       <td class="r num">${rating(t).toFixed(1)}</td><td><span class="form">${[...Array(5)].map((_,i)=>`<i class="${t.form[i]||''}"></i>`).join('')}</span></td>
       <td><span class="mbar"><i style="width:${t.morale}%;background:${moraleColor(t.morale)}"></i></span> <span class="num muted">${Math.round(t.morale)}</span></td>
       <td class="r num">${money(t.salary)}</td>
-      <td><span class="num">to S${S.season+t.contract-1}</span>${t.leaving?' <span class="tag">Leaving</span>':t.contract===1?' <span class="tag hot">Final year</span>':''}${t.listed?' <span class="tag hot">Listed</span>':''}</td>
+      <td class="c-contract"><span class="num">to S${S.season+t.contract-1}</span>${t.leaving?' <span class="tag">Leaving</span>':t.contract===1?' <span class="tag hot">Final year</span>':''}${t.listed?' <span class="tag hot">Listed</span>':''}</td>
       <td class="c-acts"><span class="acts-inline">${t.contract===1&&!t.leaving&&t.noTalk!==S.season&&!(t.rs===S.season&&t.rn>=3)?`<button class="btn btn-sm" data-act="renew" data-id="${t.id}">Renew</button>`:''}<button class="btn btn-sm" data-act="list" data-id="${t.id}" title="${t.listed?'Take off the transfer list':'Invite bids from rival funds during a transfer window'}">${t.listed?'Unlist':'List'}</button><button class="btn btn-sm btn-danger" data-act="askrelease" data-id="${t.id}">Release</button></span></td></tr>`).join('')}</tbody></table></div></section>
   </div>`},
 tactics(){
