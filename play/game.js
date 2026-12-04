@@ -77,6 +77,20 @@ function challengeLabel(c){const j=new Date(Date.UTC(c.year,0,4)),mon=new Date(j
   const sun=new Date(mon);sun.setUTCDate(mon.getUTCDate()+6);const f=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
   return `week ${c.week} of ${c.year} (${f(mon)} to ${f(sun)})`}
 function newChallenge(){const w=isoWeek(),id=challengeId(w),seed=hash32('alpha-desk/challenge/'+id);return {...w,id,seed,rng:{s:seed},score:null,submitted:false}}
+/* Private leagues: a link with ?league=CODE&round=N gives every member of a society the same private
+   market. Nothing is posted anywhere: players copy a result line (with a check code) to their organiser,
+   who pastes the lines into /league/ on the public site to build the table. The check code catches typos
+   and casual edits, not a determined cheat. */
+function readLeague(){try{const q=new URLSearchParams(location.search),c=(q.get('league')||'').trim().toUpperCase();if(!/^[A-Z0-9][A-Z0-9-]{2,23}$/.test(c))return null;
+  const r=Math.max(1,Math.min(99,parseInt(q.get('round')||'1',10)||1));return {code:c,round:r,id:`${c}-R${r}`}}catch(e){return null}}
+function newLeagueRound(lg){const seed=hash32('alpha-desk/league/'+lg.code+'/'+lg.round);return {league:lg.code,round:lg.round,id:lg.id,seed,rng:{s:seed},score:null,submitted:false}}
+function chLabel(c){return c.league?`League ${c.league} · round ${c.round}`:`Challenge ${c.id}`}
+function leagueCheck(code,round,name,bp,mdd){return (hash32(`${code}|${round}|${name}|${bp}|${mdd}|alpha-desk-league-v1`)>>>0).toString(36)}
+function leagueToken(){const c=S.challenge,sc=c.score,mdd=Math.round(sc.mdd*1e4);return `AD1|${c.league}|${c.round}|${encodeURIComponent(S.fund)}|${sc.bp}|${mdd}|${leagueCheck(c.league,c.round,S.fund,sc.bp,mdd)}`}
+function leagueResultText(){const c=S.challenge,sc=c.score;return `Alpha Desk · ${chLabel(c)}\n${S.fund}: ${fmtBp(sc.bp)} (fund ${pct(sc.ret)}, 60/40 ${pct(sc.bench)}, max drawdown ${pctU(sc.mdd)}${sc.how==='sacked'?`, fired in week ${sc.week}`:''})\n${leagueToken()}`}
+async function copyLeagueResult(){if(!isChallenge()||!S.challenge.league||!S.challenge.score)return;const t=leagueResultText();
+  try{await navigator.clipboard.writeText(t);toast('Result copied. Send it to your league organiser.');return}catch(e){}
+  S.modal={type:'done',title:'Your league result',text:t+'\n\nCopy this and send it to your league organiser.'};renderModal()}
 function isChallenge(){return !!(S&&S.mode==='challenge'&&S.challenge)}
 function mktRng(){return isChallenge()?mulberry32(S.challenge.rng):null}
 function subRng(ch){return isChallenge()?mulberry32({s:hash32(S.challenge.seed+'/'+absWeek()+'/'+ch)}):null}
@@ -88,22 +102,22 @@ const fmtBp=bp=>(bp>0?'+':bp<0?'−':'')+Math.abs(bp).toLocaleString('en-GB')+' 
 const GC=(()=>{const c=window.Capacitor;try{return c&&c.isNativePlatform&&c.isNativePlatform()&&c.isPluginAvailable&&c.isPluginAvailable('GameCenter')?c.Plugins.GameCenter:null}catch(e){return null}})();
 const GCS={auth:false,name:'',tried:false};
 async function gcAuth(){if(!GC)return false;if(GCS.auth)return true;try{const r=await Promise.race([GC.authenticate(),new Promise(res=>setTimeout(()=>res({authenticated:false}),15000))]);GCS.auth=!!r.authenticated;GCS.name=r.playerName||''}catch(e){GCS.auth=false}GCS.tried=true;return GCS.auth}
-async function gcSubmit(){const c=S&&S.challenge,sc=c&&c.score;if(!GC||!sc||c.submitted)return;
+async function gcSubmit(){const c=S&&S.challenge,sc=c&&c.score;if(!GC||!sc||c.submitted||c.league)return;
   if(challengeId(isoWeek())!==c.id){c.status='closed';save();return}
   if(!await gcAuth()){c.status='signin';save();if(S.modal)renderModal();return}
   try{await GC.submitScore({leaderboardId:GC_LEADERBOARD,score:sc.bp,context:c.year*100+c.week});c.submitted=true;c.status='ok'}catch(e){c.status='error';c.err=String(e&&e.message||e)}
   save();if(S.modal)renderModal()}
 function gcShow(){if(!GC)return;gcAuth().then(ok=>{if(ok)GC.showLeaderboard({leaderboardId:GC_LEADERBOARD}).catch(()=>{});else{S.modal={type:'done',title:'Game Center',text:'Sign in to Game Center in the Settings app to see the global leaderboard and post challenge scores.'};renderModal()}})}
 function scoreBlock(){const c=S.challenge,sc=c&&c.score;if(!sc)return '';
-  const st=!GC?'':c.submitted?'Posted to the global leaderboard.':c.status==='closed'?`Not posted: the ${c.id} challenge has closed. Only scores finished in the week they were started count.`:c.status==='signin'?'Not posted yet: sign in to Game Center in the Settings app, then reopen the game.':c.status==='error'?'Not posted yet. The game will retry next launch.':'Posting to the global leaderboard…';
-  return `<h4 style="margin:16px 0 4px">Challenge ${esc(c.id)}${sc.how==='sacked'?` · fired in week ${sc.week}`:''}</h4><div class="rows">
+  const st=c.league?'Copy your result below and send it to your league organiser.':!GC?'':c.submitted?'Posted to the global leaderboard.':c.status==='closed'?`Not posted: the ${c.id} challenge has closed. Only scores finished in the week they were started count.`:c.status==='signin'?'Not posted yet: sign in to Game Center in the Settings app, then reopen the game.':c.status==='error'?'Not posted yet. The game will retry next launch.':'Posting to the global leaderboard…';
+  return `<h4 style="margin:16px 0 4px">${esc(chLabel(c))}${sc.how==='sacked'?` · fired in week ${sc.week}`:''}</h4><div class="rows">
     <div class="row"><span class="k">Score</span><strong class="num ${cls(sc.bp)}">${fmtBp(sc.bp)}</strong></div>
     <div class="row"><span class="k">Fund vs 60/40</span><span class="num">${pct(sc.ret)} vs ${pct(sc.bench)}</span></div>
     <div class="row"><span class="k">Max drawdown</span><span class="num">${pctU(sc.mdd)} (limit ${pctU(sc.lim,0)})</span></div>
     <div class="row"><span class="k">Drawdown penalty</span><span class="num">${sc.pen?`−${Math.round(sc.pen*1e4)} bp`:'None'}</span></div>
     ${c.dare&&c.dare.bp!=null?`<div class="row"><span class="k">Your friend's score</span><span class="num">${fmtBp(c.dare.bp)} · ${sc.bp>c.dare.bp?'<b class="up">you beat it</b>':sc.bp===c.dare.bp?'a tie':'<b class="down">not this time</b>'}</span></div>`:''}</div>
-    <p class="muted" style="font-size:12px;margin:8px 0 0">${SCORE_TEXT}${st?' '+st:''}</p>`}
-function modeDesc(mode){const w=isoWeek();return mode==='challenge'
+    <p class="muted" style="font-size:12px;margin:8px 0 0">${SCORE_TEXT}${st?' '+st:''}</p>${c.league?'<div style="margin-top:10px"><button class="btn btn-go" data-act="leaguecopy">Copy result for your league</button></div>':''}`}
+function modeDesc(mode,lg){const w=isoWeek();if(lg)return `A private challenge season for your league. Everyone who opens this round's link gets the same regimes, shocks and starting team, so only your decisions differ. When you finish, copy your result and send it to your organiser. Your fund name is how you appear on the league table.`;return mode==='challenge'
   ?`One season on the shared markets for ${challengeLabel(w)}. Every player who starts a challenge this week gets the same regimes, shocks and rival returns, so scores are comparable${GC?' on the global leaderboard':''}. A new challenge starts each Monday.<br><span style="font-size:12px">${SCORE_TEXT}</span>`
   :`Random markets, unlimited seasons. Build a dynasty or get sacked trying.${careerLocked()?(STORE?' Your first season is free. Unlock Full Career to keep going after it.':' Your first season is free here. The full career continues in the iPhone app.'):''}`}
 /* ---------- sharing (the viral loop) ----------
@@ -120,17 +134,17 @@ function shareFacts(){
   const ytd=S.idx[S.idx.length-1]/100-1,bytd=S.bidx[S.bidx.length-1]/100-1,mdd=-maxDD(S.idx),rank=league().findIndex(x=>x.me)+1;
   const sacked=S.modal&&S.modal.type==='sacked';
   return {ch,sc,ytd,bytd,mdd,rank,sacked,weeks:Math.min(52,S.week-1),
-    title:ch?`Challenge ${ch.id}`:`Season ${S.season}`,
+    title:ch?chLabel(ch):`Season ${S.season}`,
     big:sc?fmtBp(sc.bp):pct(ytd-bytd),bigLabel:sc?'vs the 60/40 benchmark, after drawdown penalty':'vs the 60/40 benchmark',
-    url:SHARE_BASE?(ch?`${SHARE_BASE}/play/?c=${ch.id}&s=${sc.bp}`:SHARE_BASE+'/'):APP_STORE_URL};
+    url:SHARE_BASE?(ch?(ch.league?`${SHARE_BASE}/play/?league=${ch.league}&round=${ch.round}`:`${SHARE_BASE}/play/?c=${ch.id}&s=${sc.bp}`):SHARE_BASE+'/'):APP_STORE_URL};
 }
 function sparkText(idx){const a=idx.filter((_,i)=>i%Math.max(1,Math.ceil(idx.length/12))===0||i===idx.length-1),lo=Math.min(...a),hi=Math.max(...a),b='▁▂▃▄▅▆▇█';
   return a.map(v=>b[Math.round((v-lo)/((hi-lo)||1)*7)]).join('')}
 function shareText(f){
-  const head=f.ch?`Alpha Desk · Challenge ${f.ch.id}`:`Alpha Desk · ${S.fund} · Season ${S.season}`;
+  const head=f.ch?`Alpha Desk · ${chLabel(f.ch)}`:`Alpha Desk · ${S.fund} · Season ${S.season}`;
   const line=f.sc?`${fmtBp(f.sc.bp)} vs 60/40`:`${pct(f.ytd)} (60/40 ${pct(f.bytd)}) · ${ordinal(f.rank)} of ${S.rivals.length+1}`;
   const fired=f.sacked?`Fired in week ${f.weeks}. `:'';
-  return `${head}\n${line}\n${sparkText(S.idx)}  max drawdown ${pctU(f.mdd)}\n${fired}${f.ch?'Same market for everyone this week. Can you beat it?':'Think you can run a fund?'}`;
+  return `${head}\n${line}\n${sparkText(S.idx)}  max drawdown ${pctU(f.mdd)}\n${fired}${f.ch?(f.ch.league?'Same market for everyone in the league. Can you beat it?':'Same market for everyone this week. Can you beat it?'):'Think you can run a fund?'}`;
 }
 /* 1080x1350 share card drawn on a canvas (portrait, fits Instagram, X and Messages previews) */
 async function shareCard(f){
@@ -279,8 +293,8 @@ function formVal(t){return t.form.reduce((s,f)=>s+(f==='W'?1:f==='L'?-1:0),0)}
 /* ---------- new game ---------- */
 function firstMonday(y){const d=new Date(y,0,1);while(d.getDay()!==1)d.setDate(d.getDate()+1);return d}
 function weekDate(season,week){const d=firstMonday(2026+season);d.setDate(d.getDate()+7*(week-1));return d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}
-function newGame(name,mode){
-  const ch=mode==='challenge'?newChallenge():null,IR=ch?mulberry32({s:hash32(ch.seed+'/init')}):null;
+function newGame(name,mode,lg){
+  const ch=lg?newLeagueRound(lg):mode==='challenge'?newChallenge():null,IR=ch?mulberry32({s:hash32(ch.seed+'/init')}):null;
   S={v:4,mode:ch?'challenge':'career',challenge:ch,lps:initLPs(),redemptions:[],pockets:[],nav:100,hwm:100,garch:{EQ:1,RT:1,CM:1,FX:1},crisis:null,lastCrisis:-99,kp:0,book:null,feesMgmt:0,costYtd:0,marginCalls:0,rep:35,history:[],shortlist:[],hireTab:'free',rivalFilter:'all',fund:name||'Sable Point Capital',season:1,week:1,view:'desk',sel:null,
     aum:250,seasonStartAum:250,rets:[],benchRets:[],idx:[100],bidx:[100],peak:100,
     alloc:{EQ:40,RT:30,CM:10,FX:10,CASH:10},lev:1.2,style:'balanced',
@@ -608,17 +622,18 @@ function simWeek(){
     msg('Press Office',right?'Your market call aged well':'Your market call backfired',`Eight weeks ago you told the press ${c.view==='bull'?'to stay invested':'that risk was underpriced'}. Equities have moved ${pct(move)} since. ${right?'The board liked the publicity.':'The board did not enjoy the headlines.'}`);return false});
 
   // random events
-  if(Math.random()<.28)randomEvent();
+  // seeded in challenge and league seasons (subRng is null in career, so it stays Math.random there)
+  withRng(subRng('events'),()=>{if(RNG()<.28)randomEvent()});
 
   // transfer market
   const scouted=[...S.agents,...S.rivals.flatMap(v=>v.traders)].filter(t=>t.scouted==='pending');
   if(scouted.length){scouted.forEach(t=>t.scouted=true);msg('Chief Scout','Scouting reports ready',`Full reports are in for ${scouted.map(t=>t.name).join(', ')}. Exact attributes and potential are now on the Recruitment screen.`)}
-  if(inWindow(wk)){
+  if(inWindow(wk))withRng(subRng('bids'),()=>{
     const open=t=>S.inbox.some(m=>m.type==='bid'&&!m.done&&m.data.tid===t.id);
-    S.traders.filter(t=>t.listed&&!open(t)).forEach(t=>{if(Math.random()<.35)sendBid(t,rnd(.75,1.1),false)});
+    S.traders.filter(t=>t.listed&&!open(t)).forEach(t=>{if(RNG()<.35)sendBid(t,rnd(.75,1.1),false)});
     const stars=S.traders.filter(t=>!t.listed&&rating(t)>=13&&!open(t));
-    if(stars.length&&Math.random()<.07)sendBid(pick(stars),rnd(1.1,1.4),true);
-  }
+    if(stars.length&&RNG()<.07)sendBid(pick(stars),rnd(1.1,1.4),true);
+  });
   if(wk===40)S.traders.filter(t=>t.contract===1&&!t.leaving).forEach(t=>msg('Head of Talent',`${t.name} is in the final year of their contract`,`${t.name} (${t.badge}, ${AN[t.spec]}) is out of contract at the end of this season and will leave for nothing unless you agree a new deal. They earn ${money(t.salary)} a year and their agent is asking for about ${money(askFor(t,'renew'))}.`,[{id:'talk',label:'Open contract talks',hint:'Negotiate salary and length'},{id:'let',label:'Let the contract run out',hint:'They leave at season end'}],'renew',{tid:t.id}));
 
   // regime + signals
@@ -647,7 +662,7 @@ function advance(n=1){
   if(S.modal)return;const w0=S.week;
   for(let i=0;i<n;i++){
     if(pendingChoices()){S.view='inbox';S.inboxDetail=true;S.sel=S.inbox.find(m=>m.choices&&!m.done).id;break}
-    simWeek();if(S.modal)break;checkSituations();if(S.modal)break;
+    withRng(subRng('week'),simWeek);if(S.modal)break;withRng(subRng('situations'),checkSituations);if(S.modal)break;
   }
   if(!S.modal&&S.week>w0&&S.week<=52)S.modal={type:'review',from:w0,to:S.week-1};
   save();render();
@@ -707,7 +722,7 @@ function randomEvent(){
   opts.push(()=>msg('Press Office','The FT wants your view on markets','A Financial Times markets reporter wants a quote for a weekend piece on where equities go next. Whatever you say will be on the record, and the board will judge you on it in eight weeks.',[{id:'bull',label:'"Stay invested"',hint:'Right if equities rise over 8 weeks'},{id:'bear',label:'"Risk is underpriced"',hint:'Right if equities fall over 8 weeks'},{id:'none',label:'Decline to comment',hint:'No effect'}],'press'));
   opts.push(()=>msg('Investor Relations','Pension fund offers a mandate','A public pension fund will allocate $30m if you tighten your drawdown limit by two points. More capital, less room for error.',[{id:'yes',label:'Accept the allocation',hint:`+$30m AUM, limit to ${pctU(Math.max(.08,S.board.dd-.02),0)}`},{id:'no',label:'Decline politely',hint:'No change'}],'lp'));
   if(heads.length)opts.push(()=>{const t=pick(heads);msg('Compliance',`${t.badge} breached a position limit`,`${t.name} on the ${AN[t.desk]} desk ran a position above their approved limit for two days. Compliance wants to know how you will handle it.`,[{id:'suspend',label:'Suspend for two weeks',hint:'Desk runs without a head, morale −10'},{id:'warn',label:'Formal warning only',hint:'40% chance of a regulator fine'}],'compliance',{tid:t.id})});
-  opts.push(()=>{const truth=Math.random()<.7?S.regime:pick(Object.keys(REGIMES).filter(k=>k!==S.regime));
+  opts.push(()=>{const truth=RNG()<.7?S.regime:pick(Object.keys(REGIMES).filter(k=>k!==S.regime));
     msg('Chief Economist','Where we are in the cycle',`My read of the data is that the economy is in ${REGIMES[truth].label.toLowerCase()}. ${{expansion:'Growth assets should keep working.',slowdown:'Growth is fading. Bonds usually start to beat stocks here.',recession:'Defend capital. Bonds and cash outperform, carry trades get hurt.',recovery:'This is usually the best time to own equities and cheap assets.'}[truth]}\n\nI am right about this roughly seven times in ten.`)});
   opts.push(()=>{const t=makeTrader({q:rint(6,8),age:rint(21,23),salary:.15,morale:75,contract:3,scouted:true});t.pot=rint(15,18);
     msg('Head of Talent','Graduate with a big upside',`${t.name} topped this year's analyst program. Their numbers are raw today (best desk rating ${rating(t).toFixed(1)}) but our scouts think they could reach the top level within a few seasons. They would cost ${money(.15)} a year and no signing fee.`,[{id:'sign',label:'Sign them',hint:`+${money(.15)} wages`},{id:'pass',label:'Pass',hint:'No change'}],'grad',{t})});
@@ -724,7 +739,10 @@ function randomEvent(){
   opts.push(()=>msg('Events','Invitation to speak at a conference','A major investment conference wants you on a panel about markets. It takes a day out of the office, and allocators will be in the audience.',[{id:'go',label:'Accept',hint:'Reputation +2'},{id:'no',label:'Decline',hint:'No change'}],'conf'));
   pick(opts)();
 }
-function resolve(id,choice){
+// In challenge and league seasons every draw comes from a stream fixed by the seed, the week and the decision,
+// so the same decisions always give the same result. subRng is null in career, which stays on Math.random.
+function resolve(id,choice){const m=S.inbox.find(x=>x.id===id);return withRng(m&&subRng('resolve/'+m.type+'/'+m.week+'/'+choice),()=>resolveInner(id,choice))}
+function resolveInner(id,choice){
   const m=S.inbox.find(x=>x.id===id);if(!m||m.done)return;
   const t=m.data.tid?S.traders.find(x=>x.id===m.data.tid):null;let res='';
   switch(m.type){
@@ -745,7 +763,7 @@ function resolve(id,choice){
       break}
     case 'compliance':if(!t){res='No longer relevant.';break}
       if(choice==='suspend'){t.suspended=S.week+1;t.morale=clamp(t.morale-10,0,100);res=`${t.name} is suspended for weeks ${S.week} and ${S.week+1}. Assign a cover trader in Squad if you have one.`}
-      else if(Math.random()<.4){const fine=S.aum*.002;S.aum-=fine;S.board.conf=clamp(S.board.conf-8,0,100);res=`The regulator found out. Fine of ${money(fine)} and an unhappy board.`}
+      else if((subRng('compliance')||Math.random)()<.4){const fine=S.aum*.002;S.aum-=fine;S.board.conf=clamp(S.board.conf-8,0,100);res=`The regulator found out. Fine of ${money(fine)} and an unhappy board.`}
       else res='Warning issued. Nothing further came of it.';break;
     case 'grad':if(choice==='sign'){const n={...m.data.t,id:uid()};n.badge=badgeFor(n.name.split(' ')[0],n.name.split(' ')[1]);S.traders.push(n);S.history.unshift({season:S.season,week:S.week,kind:'Signed',name:n.name,from:'Graduate program',to:S.fund,fee:0,salary:n.salary,years:n.contract});res=`${n.name} joins the squad on a ${n.contract}-season deal.`}else res='Passed.';break;
     case 'bid':if(!t){res='They have already left.';break}
@@ -796,7 +814,7 @@ function negBlock(m){const f=findT(m.tid);if(!f)return 'This trader is no longer
   const wb=wageBill()-(m.kind==='renew'?t.salary:0)+m.offer;if(wb>S.wageCap+1e-9)return `That puts the wage bill ${money(wb-S.wageCap)} over the cap. Lower the offer or release someone.`;
   const c=negCost(m);if(c>S.budget+1e-9)return `The hiring budget is ${money(c-S.budget)} short of the ${money(c)} upfront cost.`;return ''}
 function makeOffer(){const m=S.modal;if(!m||m.type!=='neg'||negBlock(m))return;const f=findT(m.tid),t=f.t;
-  if(Math.random()<accChance(m)){completeDeal(m,f);return}
+  if((subRng('neg/'+t.name+'/'+m.round+'/'+m.offer)||Math.random)()<accChance(m)){completeDeal(m,f);return}
   t.rs=S.season;t.rn=m.round;
   if(m.round>=3){t.noTalk=S.season;let tail='';if(m.kind==='renew'){t.leaving=true;tail=`They will leave when their contract ends this season.`}else if(m.kind==='rival')tail=`The deal with ${f.v.name} has collapsed and no fee was paid.`;
     S.modal=null;msg('Head of Talent',`Talks with ${t.name} broke down`,`${t.name} rejected three offers and will not negotiate again this season. ${tail}`);S.inbox[0].read=true;save();render();return}
@@ -962,7 +980,7 @@ function render(){
   const pend=pendingChoices();
   document.getElementById('app').innerHTML=`
   <aside class="side">
-    <div class="crest"><div class="crest-mark">${esc(initials(S.fund))}</div><div><div class="crest-name">${esc(S.fund)}</div><div class="crest-sub">${isChallenge()?`Challenge ${esc(S.challenge.id)}`:`Season ${S.season}`}</div></div></div>
+    <div class="crest"><div class="crest-mark">${esc(initials(S.fund))}</div><div><div class="crest-name">${esc(S.fund)}</div><div class="crest-sub">${isChallenge()?esc(chLabel(S.challenge)):`Season ${S.season}`}</div></div></div>
     <nav class="nav" aria-label="Screens">${NAV.map(([k,l])=>`<button data-act="view" data-v="${k}" ${S.view===k?'aria-current="page"':''}>${l}${k==='inbox'&&unread?`<span class="pill">${unread}</span>`:''}</button>`).join('')}</nav>
     <div class="side-foot"><span>Fictional markets. Not investment advice.</span><button data-act="newgame">Start a new career</button></div>
   </aside>
@@ -1122,7 +1140,7 @@ league(){
   const rows=league();
   const sc=isChallenge()?(S.challenge.score||challengeScore()):null;
   return `<div><h1 class="h1">League</h1><p class="lede">Every fund trades the same markets. Ranked by season return.</p></div>
-  ${GC||sc?`<section class="card"><h2>${sc?`Challenge ${esc(S.challenge.id)}`:'Global leaderboard'}</h2>${sc?`<p style="margin:0 0 6px">${S.challenge.score?'Final score':'Score so far'}: <strong class="num ${cls(sc.bp)}">${fmtBp(sc.bp)}</strong></p>`:'<p class="muted" style="margin:0 0 6px">Start a Challenge season to post a score. Everyone that week plays the same markets.</p>'}
+  ${GC||sc?`<section class="card"><h2>${sc?esc(chLabel(S.challenge)):'Global leaderboard'}</h2>${sc?`<p style="margin:0 0 6px">${S.challenge.score?'Final score':'Score so far'}: <strong class="num ${cls(sc.bp)}">${fmtBp(sc.bp)}</strong></p>`:'<p class="muted" style="margin:0 0 6px">Start a Challenge season to post a score. Everyone that week plays the same markets.</p>'}
     <p class="muted" style="font-size:12.5px;margin:0 0 10px">${SCORE_TEXT}</p><div style="display:flex;gap:10px;flex-wrap:wrap">${GC?'<button class="btn btn-go" data-act="gcboard">Global leaderboard</button>':''}${sc?'':'<button class="btn" data-act="newchallenge">Start a challenge season</button>'}</div></section>`:''}
   <section class="card"><div class="tbl-wrap"><table><thead><tr><th class="r">#</th><th>Fund</th><th class="hide-sm">Style</th><th class="r">Season</th><th class="r">Sharpe</th><th class="r hide-sm">Max drawdown</th><th class="r">AUM</th></tr></thead><tbody>
   ${rows.map((x,i)=>`<tr class="${x.me?'me':''}"><td class="r num">${i+1}</td><td>${esc(x.name)}</td><td class="hide-sm">${x.style}</td><td class="r num ${cls(x.ytd)}">${pct(x.ytd)}</td><td class="r num">${x.sharpe==null?'—':x.sharpe.toFixed(2)}</td><td class="r num hide-sm">${pctU(x.mdd)}</td><td class="r num">${money(x.aum)}</td></tr>`).join('')}
@@ -1194,9 +1212,9 @@ function renderModal(){
     <p class="muted" style="font-size:12.5px">What the economy actually did: ${regimeSummary(m.regimes)}.</p>${isChallenge()?scoreBlock():''}
     <div class="acts"><button class="btn" data-act="share">Share result</button>${isChallenge()?`${GC?'<button class="btn" data-act="gcboard">Global leaderboard</button>':''}<button class="btn" data-act="newgame">New game</button><button class="btn btn-go" data-act="nextseason">Keep going as a career</button>`:`<button class="btn btn-go" data-act="nextseason">${careerLocked()?'Unlock season '+(S.season+1):'Start season '+(S.season+1)}</button>`}</div>`}
   else if(m.type==='sacked'){h=`<h3>You have been relieved of your duties</h3><p>The board has lost confidence in your management of ${esc(S.fund)}. Final AUM ${money(S.aum)} after ${S.season>1?`${S.season-1} full season${S.season>2?'s':''} and `:''}${Math.min(S.week-1,52)} weeks.</p><p class="muted">Every manager gets sacked eventually. The good ones get hired again.</p>${isChallenge()?scoreBlock():''}<div class="acts"><button class="btn" data-act="share">Share result</button>${isChallenge()&&GC?'<button class="btn" data-act="gcboard">Global leaderboard</button>':''}<button class="btn btn-go" data-act="newgame">Start a new game</button></div>`}
-  else if(m.type==='new'){const md=m.mode||'career';h=`<h3>Start a new game</h3>${dareLine(m.dare)}<p class="muted">${S.week>1||S.season>1?'This replaces your current save. ':''}Name your fund and pick a mode.</p><label for="fname" class="muted" style="font-size:12px">Fund name</label><input type="text" id="fname" value="${esc(m.cancel?'':S.fund)}" maxlength="32" placeholder="Sable Point Capital">
-    <div style="margin-top:14px"><span class="seg" role="group" aria-label="Game mode"><button data-act="pickmode" data-m="career" aria-pressed="${md==='career'}">Career</button><button data-act="pickmode" data-m="challenge" aria-pressed="${md==='challenge'}">Challenge season</button></span>
-    <p class="muted" id="mode-desc" style="font-size:12.5px;margin:8px 0 0">${modeDesc(md)}</p></div><div class="acts">${m.cancel?'<button class="btn" data-act="closemodal">Cancel</button>':''}<button class="btn btn-go" data-act="startgame">Take the job</button></div>`}
+  else if(m.type==='new'){const md=m.mode||'career';h=`<h3>Start a new game</h3>${dareLine(m.dare)}<p class="muted">${S.week>1||S.season>1?'This replaces your current save. ':''}${m.league?'Name your fund.':'Name your fund and pick a mode.'}</p><label for="fname" class="muted" style="font-size:12px">Fund name</label><input type="text" id="fname" value="${esc(m.cancel?'':S.fund)}" maxlength="32" placeholder="Sable Point Capital">
+    <div style="margin-top:14px">${m.league?`<div class="result" style="margin:0">League <b>${esc(m.league.code)}</b> · round ${m.league.round}</div>`:`<span class="seg" role="group" aria-label="Game mode"><button data-act="pickmode" data-m="career" aria-pressed="${md==='career'}">Career</button><button data-act="pickmode" data-m="challenge" aria-pressed="${md==='challenge'}">Challenge season</button></span>`}
+    <p class="muted" id="mode-desc" style="font-size:12.5px;margin:8px 0 0">${modeDesc(md,m.league)}</p></div><div class="acts">${m.cancel?'<button class="btn" data-act="closemodal">Cancel</button>':''}<button class="btn btn-go" data-act="startgame">Take the job</button></div>`}
   else if(m.type==='release'){const t=S.traders.find(x=>x.id===m.tid);const sev=t?r2(t.salary*.25):0;
     h=t?`<h3>Release ${esc(t.name)}?</h3><p>Severance is ${money(sev)} from the hiring budget (you have ${money(S.budget)}). They will not come back.</p><div class="acts"><button class="btn" data-act="closemodal">Keep them</button><button class="btn btn-danger" data-act="release" data-id="${t.id}" ${S.budget<sev?'disabled':''}>Release</button></div>`:''}
   else if(m.type==='brief'){const d=m.d,chip=(l,v,c)=>`<div class="chip"><span>${l}</span><b class="${c||''}">${v}</b></div>`;
@@ -1211,7 +1229,7 @@ function renderModal(){
     ${SHOP.note?`<div class="result">${esc(SHOP.note)}</div>`:''}
     <div class="acts"><button class="btn" data-act="paywallclose" ${SHOP.busy?'disabled':''}>Not now</button><button class="btn" data-act="restore" ${SHOP.busy?'disabled':''}>Restore purchase</button><button class="btn btn-go" data-act="buy" ${SHOP.busy?'disabled':''}>${SHOP.busy?'Working…':`Unlock${SHOP.price?' for '+esc(SHOP.price):''}`}</button></div>`}
   else if(m.type==='review')h=reviewHtml(m);
-  else if(m.type==='done'){h=`<h3>${esc(m.title)}</h3><p>${esc(m.text)}</p><div class="acts"><button class="btn btn-go" data-act="closemodal">Done</button></div>`}
+  else if(m.type==='done'){h=`<h3>${esc(m.title)}</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(m.text)}</p><div class="acts"><button class="btn btn-go" data-act="closemodal">Done</button></div>`}
   else if(m.type==='neg'){const f=findT(m.tid);if(!f){S.modal=null;el.innerHTML='';return}const t=f.t,py=prefYears(t);
     h=`<h3>${m.kind==='renew'?'New contract':'Personal terms'}: ${esc(t.name)}</h3>
     <p class="muted" style="margin:0 0 10px">${t.badge} · age ${t.age} · ${AN[t.spec]} specialist · rating ${ratingView(t)}${m.kind==='rival'?` · fee of ${money(m.fee)} agreed with ${esc(f.v.name)}`:''}</p>
@@ -1279,8 +1297,9 @@ document.addEventListener('click',e=>{
   else if(a==='closemodal'){S.modal=null;save();render()}
   else if(a==='nextseason'){const m=S.modal;maybeAskReview(m&&m.type==='season'&&(isChallenge()?S.challenge.score&&S.challenge.score.bp>0:m.ex>=S.board.target));newSeason()}
   else if(a==='newgame'){S.modal={type:'new',cancel:!(S.modal&&S.modal.type==='sacked')};moreOpen=false;render()}
-  else if(a==='startgame'){const n=(document.getElementById('fname').value||'').trim()||'Sable Point Capital',dare=S.modal&&S.modal.dare;newGame(n,S.modal&&S.modal.mode);if(dare&&dare.open&&isChallenge()&&S.challenge.id===dare.id)S.challenge.dare=dare;save();render()}
+  else if(a==='startgame'){const n=(document.getElementById('fname').value||'').trim()||'Sable Point Capital',dare=S.modal&&S.modal.dare;newGame(n,S.modal&&S.modal.mode,S.modal&&S.modal.league);if(dare&&dare.open&&isChallenge()&&S.challenge.id===dare.id)S.challenge.dare=dare;save();render()}
   else if(a==='share')shareResult();
+  else if(a==='leaguecopy')copyLeagueResult();
   else if(a==='pickmode'&&S.modal&&S.modal.type==='new'){S.modal.mode=el.dataset.m;document.querySelectorAll('[data-act="pickmode"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const d=document.getElementById('mode-desc');if(d)d.innerHTML=modeDesc(S.modal.mode)}
   else if(a==='gcboard')gcShow();
   else if(a==='buy')storeBuy();
@@ -1309,6 +1328,9 @@ function boot(data){
   if(dare&&!(isChallenge()&&S.challenge.id===dare.id&&!S.challenge.score)){S.modal={type:'new',cancel:!!(S.week>1||S.season>1),mode:'challenge',dare}}
   else if(dare&&isChallenge()&&S.challenge.id===dare.id&&dare.bp!=null)S.challenge.dare=dare;
   if(dare)try{history.replaceState(null,'',location.pathname)}catch(e){}
+  const lg=readLeague();
+  if(lg&&!(isChallenge()&&S.challenge.id===lg.id&&!S.challenge.score))S.modal={type:'new',cancel:!!(S.week>1||S.season>1),mode:'challenge',league:lg};
+  if(lg)try{history.replaceState(null,'',location.pathname)}catch(e){}
   render();
   storeRefresh();
   if(GC)gcAuth().then(()=>{if(S.challenge&&S.challenge.score&&!S.challenge.submitted)gcSubmit()});

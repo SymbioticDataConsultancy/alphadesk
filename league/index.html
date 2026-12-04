@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>League organiser · Alpha Desk</title>
+<meta name="description" content="Run a private Alpha Desk league for your society: one market for all your members, and a results table.">
+<meta property="og:title" content="League organiser · Alpha Desk">
+<meta property="og:description" content="Run a private Alpha Desk league for your society.">
+<meta property="og:image" content="https://symbioticdataconsultancy.github.io/alphadesk/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="robots" content="noindex">
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="../play/fonts.css">
+<link rel="stylesheet" href="../style.css">
+<style>
+label{display:block;font-size:14px;color:var(--muted);margin:16px 0 6px}
+input,textarea{width:100%;background:var(--navy2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font:16px 'IBM Plex Sans',sans-serif}
+textarea{min-height:170px;font:14px/1.5 'IBM Plex Mono',monospace}
+input:focus,textarea:focus{outline:2px solid var(--gold);outline-offset:1px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.row>div{flex:1 1 200px}
+button.btn{background:none;cursor:pointer;font:600 16px 'IBM Plex Sans',sans-serif;padding:12px 20px}
+button.btn.go{background:var(--gold);color:var(--navy)}
+.link{font:15px 'IBM Plex Mono',monospace;background:var(--navy2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow-wrap:anywhere;margin:14px 0 10px}
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:15px}
+th{font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);text-align:left;font-weight:500;padding:8px;border-bottom:1px solid var(--line)}
+td{padding:9px 8px;border-bottom:1px solid var(--line)}
+td.r,th.r{text-align:right}
+.num{font-family:'IBM Plex Mono',monospace}
+.ok{color:var(--up)}.bad{color:#FF6E61}
+.note{font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><a class="logo" href="../">ALPHA DESK</a><nav><a href="../play/">Play</a><a href="../support/">Support</a></nav></header>
+
+<div class="doc" style="max-width:760px">
+<h1 style="font-size:44px">Run a league</h1>
+<p class="lead">Give your members one private market, then collect their scores into a table. No accounts or sign-up, for you or for them.</p>
+
+<h2>1. Make a round link</h2>
+<div class="row">
+  <div><label for="code">League code</label><input id="code" maxlength="24" placeholder="e.g. WARWICK-HFS" autocomplete="off" spellcheck="false"></div>
+  <div style="flex:0 1 120px"><label for="round">Round</label><input id="round" type="number" min="1" max="99" value="1"></div>
+</div>
+<p class="note">Letters, numbers and dashes. Everyone who opens the same code and round gets the identical market. Use a new round number for a fresh market. Anyone with the link can play, so share it only with your members.</p>
+<div class="link" id="link" aria-live="polite">Type a league code to get your link.</div>
+<button class="btn go" id="copylink" type="button" disabled>Copy link</button>
+
+<h2>2. Collect results</h2>
+<p>When members finish the season, they tap <b>Copy result for your league</b> and send it to you by message, email or a form. Paste everything you receive below; extra text around the results is fine.</p>
+<label for="paste">Pasted results</label>
+<textarea id="paste" placeholder="Alpha Desk · League WARWICK-HFS · round 1&#10;Sable Point Capital: +123 bp (…)&#10;AD1|WARWICK-HFS|1|Sable%20Point%20Capital|123|1210|…"></textarea>
+
+<h2>3. The table</h2>
+<p class="note" id="summary">No results yet.</p>
+<div id="viewrow" hidden><label for="view">Show</label><select id="view" style="background:var(--navy2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:16px 'IBM Plex Sans',sans-serif"></select></div>
+<div style="overflow-x:auto"><table id="table" hidden><thead><tr><th class="r">#</th><th>Fund</th><th class="r">Score</th><th class="r">Max drawdown</th></tr></thead><tbody></tbody></table></div>
+<div class="row" style="align-items:center"><button class="btn" id="csv" type="button" disabled>Download CSV</button><button class="btn" id="clear" type="button">Clear pasted results</button></div>
+<p class="note">Score = season return − 60/40 benchmark return − 2 × drawdown beyond the mandate limit, in basis points. If a fund appears more than once in a round, its best score counts; the league total adds each fund's best score from every round. Results that don't match their check code (mistyped or edited) are left out. It can't stop a determined cheat, so for prizes ask for a screenshot of the final screen too. Everything here stays in your browser; nothing is sent anywhere.</p>
+</div>
+
+<footer>Fictional markets. Not investment advice. <a href="../privacy/">Privacy</a><a href="../support/">Support</a></footer>
+</div>
+<script>
+// Must match hash32 and leagueCheck in src/game.html.
+function hash32(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}return h|0}
+function check(code,round,name,bp,mdd){return (hash32(`${code}|${round}|${name}|${bp}|${mdd}|alpha-desk-league-v1`)>>>0).toString(36)}
+const PLAY=new URL('../play/',location.href).href;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const store={get(k){try{return localStorage.getItem('ad-league-'+k)||''}catch(e){return ''}},set(k,v){try{localStorage.setItem('ad-league-'+k,v)}catch(e){}}};
+const fmtBp=bp=>(bp>0?'+':bp<0?'−':'')+Math.abs(bp).toLocaleString('en-GB')+' bp';
+
+function cleanCode(){return $('code').value.trim().toUpperCase().replace(/\s+/g,'-').replace(/[^A-Z0-9-]/g,'').slice(0,24)}
+function roundNo(){return Math.max(1,Math.min(99,parseInt($('round').value,10)||1))}
+function updateLink(){
+  const c=cleanCode(),ok=/^[A-Z0-9][A-Z0-9-]{2,23}$/.test(c);
+  $('link').textContent=ok?`${PLAY}?league=${c}&round=${roundNo()}`:'Type a league code (at least 3 characters) to get your link.';
+  $('copylink').disabled=!ok;store.set('code',$('code').value);store.set('round',$('round').value);
+}
+$('code').addEventListener('input',updateLink);$('round').addEventListener('input',updateLink);
+$('copylink').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('link').textContent);$('copylink').textContent='Copied';setTimeout(()=>$('copylink').textContent='Copy link',1500)}catch(e){}});
+
+let best=[],rows=[],cols=[];
+function parse(){
+  const seen=new Map();let total=0,bad=0;
+  for(const m of $('paste').value.matchAll(/AD1\|([A-Z0-9-]{3,24})\|(\d{1,2})\|([^|\s]+)\|(-?\d{1,6})\|(\d{1,5})\|([0-9a-z]{1,8})/g)){
+    let name;try{name=decodeURIComponent(m[3])}catch(e){continue}
+    total++;const r={code:m[1],round:+m[2],name,bp:+m[4],mdd:+m[5]};
+    if(check(r.code,r.round,r.name,r.bp,r.mdd)!==m[6]){bad++;continue}
+    const k=r.code+'|'+r.round+'|'+r.name.toLowerCase(),prev=seen.get(k);
+    if(!prev||r.bp>prev.bp)seen.set(k,r);
+  }
+  best=[...seen.values()];
+  const rounds=[...new Set(best.map(r=>r.code+' · '+r.round))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+  const v=$('view'),cur=v.value;
+  v.innerHTML=(rounds.length>1?'<option value="all">League total (all rounds)</option>':'')+rounds.map(x=>`<option value="${esc(x)}">Round ${esc(x)}</option>`).join('');
+  v.value=[...v.options].some(o=>o.value===cur)?cur:(rounds.length>1?'all':rounds[0]||'');
+  $('viewrow').hidden=rounds.length<2;
+  $('summary').textContent=total?`${best.length} valid result${best.length===1?'':'s'} from ${total} pasted${rounds.length>1?`, across ${rounds.length} rounds`:''}.${bad?` ${bad} didn’t match its check code (mistyped or edited) and ${bad>1?'were':'was'} left out.`:''}`:'No results yet.';
+  draw();store.set('paste',$('paste').value);
+}
+function draw(){
+  const view=$('view').value,thead=$('table').querySelector('thead'),tb=$('table').querySelector('tbody');
+  if(view==='all'){
+    const by=new Map();best.forEach(r=>{const k=r.name.toLowerCase();const e=by.get(k)||{name:r.name,bp:0,n:0,mdd:0};e.bp+=r.bp;e.n++;e.mdd=Math.max(e.mdd,r.mdd);by.set(k,e)});
+    rows=[...by.values()].sort((a,b)=>b.bp-a.bp);cols=['rank','fund','total_bp','rounds_played','worst_drawdown_pct'];
+    thead.innerHTML='<tr><th class="r">#</th><th>Fund</th><th class="r">Total score</th><th class="r">Rounds</th><th class="r">Worst drawdown</th></tr>';
+    tb.innerHTML=rows.map((r,i)=>`<tr><td class="r num">${i+1}</td><td>${esc(r.name)}</td><td class="r num">${fmtBp(r.bp)}</td><td class="r num">${r.n}</td><td class="r num">${(r.mdd/100).toFixed(1)}%</td></tr>`).join('');
+  }else{
+    rows=best.filter(r=>r.code+' · '+r.round===view).sort((a,b)=>b.bp-a.bp);cols=['rank','fund','score_bp','max_drawdown_pct','league','round'];
+    thead.innerHTML='<tr><th class="r">#</th><th>Fund</th><th class="r">Score</th><th class="r">Max drawdown</th></tr>';
+    tb.innerHTML=rows.map((r,i)=>`<tr><td class="r num">${i+1}</td><td>${esc(r.name)}</td><td class="r num">${fmtBp(r.bp)}</td><td class="r num">${(r.mdd/100).toFixed(1)}%</td></tr>`).join('');
+  }
+  $('table').hidden=!rows.length;$('csv').disabled=!rows.length;
+}
+$('view').addEventListener('change',draw);
+$('paste').addEventListener('input',parse);
+$('clear').addEventListener('click',()=>{$('paste').value='';parse()});
+$('csv').addEventListener('click',()=>{
+  const q=v=>/[",\n]/.test(String(v))?'"'+String(v).replace(/"/g,'""')+'"':v;
+  const all=$('view').value==='all';
+  const lines=[cols.join(',')].concat(rows.map((r,i)=>(all?[i+1,q(r.name),r.bp,r.n,(r.mdd/100).toFixed(1)]:[i+1,q(r.name),r.bp,(r.mdd/100).toFixed(1),r.code,r.round]).join(',')));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'}));a.download=`alpha-desk-${cleanCode()||'league'}${all?'-total':'-round-'+(rows[0]?rows[0].round:'')}.csv`;a.click();
+});
+$('code').value=store.get('code');$('round').value=store.get('round')||1;$('paste').value=store.get('paste');updateLink();parse();
+</script>
+</body>
+</html>
